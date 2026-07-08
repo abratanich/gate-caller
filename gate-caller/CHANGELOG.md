@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.2.2
+
+- Fix: the `_call_worker` thread died on the first modem error (e.g.
+  `SerialException: device reports readiness to read but returned no data —
+  multiple access on port`), silently stalling the call queue. HTTP `POST /call`
+  requests from Home Assistant automations were queued forever and the gate
+  stopped opening until a manual addon restart. The worker now survives call
+  failures and keeps draining the queue.
+- Fix: `main_loop` read the serial port without holding `_serial_lock`, racing
+  with `_call_worker` — the direct cause of the "multiple access on port" error.
+  Port reads are now serialized under the lock.
+- `send_at` no longer crashes the calling thread on a transient read glitch; the
+  error propagates to a handler that reconnects the modem instead.
+- `main_loop` now also recovers from a bare `OSError` (USB modem I/O errors),
+  not just `SerialException`.
+
 ## 2.2.0
 
 - Fix: `gate_opened` event was never emitted — `Gate Opens Today` counter stayed at 0.
