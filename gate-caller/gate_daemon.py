@@ -514,7 +514,47 @@ def call_gate(ser: serial.Serial, caller: str = "", caller_name: str = "") -> bo
 
 # === HTTP API — замена notify.call ===
 # Глобальная ссылка на serial, устанавливается в main()
-_serial_lock = threading.Lock()
+
+
+class TrackedLock:
+    """Lock, который помнит, как долго удерживается — для watchdog'а.
+
+    Если serial-операция тихо зависнет ВНУТРИ лока (заблокируется, а не бросит
+    исключение), обычный health-check это не поймает: он пропускается, пока лок
+    занят (see main_loop). Watchdog смотрит held_for() и форсит рестарт.
+    Совместим с обычным Lock: `with _serial_lock:` и `.locked()` работают как раньше.
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._since = None
+
+    def acquire(self, *args, **kwargs):
+        acquired = self._lock.acquire(*args, **kwargs)
+        if acquired:
+            self._since = time.time()
+        return acquired
+
+    def release(self):
+        self._since = None
+        self._lock.release()
+
+    def __enter__(self):
+        self.acquire()
+        return self
+
+    def __exit__(self, *exc):
+        self.release()
+
+    def locked(self):
+        return self._lock.locked()
+
+    def held_for(self) -> float:
+        since = self._since
+        return (time.time() - since) if since else 0.0
+
+
+_serial_lock = TrackedLock()
 _serial_ref = None
 _call_queue = []  # очередь звонков [(target, duration), ...]
 _queue_lock = threading.Lock()
@@ -617,6 +657,30 @@ class APIHandler(BaseHTTPRequestHandler):
 
 HEALTH_CHECK_INTERVAL = 30  # секунд между проверками модема
 MAX_HEALTH_FAILURES = 3     # после N неудач — перезапуск
+
+# Watchdog: если _serial_lock держится дольше этого — serial завис прямо в звонке
+# (заблокировался, не бросив исключение — health-check это не ловит). Порог выше
+# самого длинного легального удержания (ATD + звонок GATE_RING_DURATION + hangup).
+LOCK_HELD_MAX = GATE_RING_DURATION + 60
+
+
+def _lock_watchdog():
+    """Форсит рестарт, если serial-лок завис (модем не отвечает внутри операции)."""
+    while True:
+        time.sleep(5)
+        try:
+            held = _serial_lock.held_for()
+            if held > LOCK_HELD_MAX:
+                log.error(
+                    f"Serial lock held for {held:.0f}s (> {LOCK_HELD_MAX}s) — "
+                    f"modem wedged mid-operation, forcing restart"
+                )
+                notify("modem_error", {"error": f"serial lock stuck {held:.0f}s, restarting"})
+                # Заблокированный поток не размотать (sys.exit из демон-потока не убьёт
+                # процесс) — жёсткий выход, а supervisor Watchdog/boot:auto перезапустит.
+                os._exit(1)
+        except Exception as e:
+            log.error(f"Watchdog error: {e}")
 
 
 def check_modem_health(ser: serial.Serial) -> bool:
@@ -816,6 +880,11 @@ def main():
     worker = threading.Thread(target=_call_worker, daemon=True)
     worker.start()
     log.info("Call queue worker started")
+
+    # Watchdog на зависший serial-лок (тихий hang внутри звонка)
+    watchdog = threading.Thread(target=_lock_watchdog, daemon=True)
+    watchdog.start()
+    log.info(f"Serial-lock watchdog started (max held {LOCK_HELD_MAX}s)")
 
     # HTTP API server
     api_server = HTTPServer(("0.0.0.0", API_PORT), APIHandler)

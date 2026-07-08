@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.2.3
+
+- Add: serial-lock watchdog. If a modem operation silently blocks *inside* the
+  serial lock (hangs without raising — the one case the exception handling in
+  2.2.2 can't catch), a background watchdog detects the lock being held longer
+  than `GATE_RING_DURATION + 60s` and forces a restart (`os._exit`), so the
+  Supervisor Watchdog / `boot: auto` respawns a healthy addon instead of it
+  staying wedged. Requires the addon "Watchdog" toggle enabled to auto-restart.
+- `_serial_lock` is now a `TrackedLock` that records how long it has been held
+  (drop-in for the previous `threading.Lock`).
+
 ## 2.2.2
 
 - Fix: the `_call_worker` thread died on the first modem error (e.g.
