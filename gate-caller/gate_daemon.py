@@ -345,11 +345,18 @@ def send_at(ser: serial.Serial, command: str, timeout: float = 2.0) -> str:
     response = ""
     end_time = time.time() + timeout
     while time.time() < end_time:
-        if ser.in_waiting:
-            chunk = ser.read(ser.in_waiting).decode("ascii", errors="replace")
-            response += chunk
-            if "OK" in response or "ERROR" in response or "NO CARRIER" in response:
-                break
+        try:
+            if ser.in_waiting:
+                chunk = ser.read(ser.in_waiting).decode("ascii", errors="replace")
+                response += chunk
+                if "OK" in response or "ERROR" in response or "NO CARRIER" in response:
+                    break
+        except (serial.SerialException, OSError) as e:
+            # Транзиент "readiness to read but returned no data" / отвал USB.
+            # Пробрасываем — вызывающий (воркер/main_loop) поймает и обработает,
+            # а не уронит поток.
+            log.warning(f"send_at read glitch on '{command}': {e}")
+            raise
         time.sleep(0.1)
 
     log.debug(f"RX: {response.strip()}")
@@ -516,16 +523,27 @@ _queue_lock = threading.Lock()
 def _call_worker():
     """Воркер — берёт звонки из очереди и выполняет последовательно."""
     while True:
-        task = None
-        with _queue_lock:
-            if _call_queue:
-                task = _call_queue.pop(0)
+        try:
+            task = None
+            with _queue_lock:
+                if _call_queue:
+                    task = _call_queue.pop(0)
 
-        if task:
+            if not task:
+                time.sleep(0.2)
+                continue
+
             target, duration, caller_name = task
             log.info(f"Queue: calling {target} ({duration}s), {len(_call_queue)} remaining")
-            with _serial_lock:
-                ok = call_number(_serial_ref, target, duration)
+            try:
+                with _serial_lock:
+                    ok = call_number(_serial_ref, target, duration)
+            except Exception as e:
+                # Ошибка модема НЕ должна убивать воркер — иначе очередь встаёт навсегда
+                # и HA-автоматизации молча перестают открывать ворота до рестарта.
+                log.error(f"Queue call to {target} failed: {e}")
+                notify("call_failed", {"number": target, "error": str(e)})
+                ok = False
             # Если этот звонок — открытие ворот, зафиксировать кто инициировал.
             if ok and GATE_NUMBER and target == GATE_NUMBER:
                 notify("gate_opened", {
@@ -535,8 +553,10 @@ def _call_worker():
                 })
             # Пауза между звонками
             time.sleep(1)
-        else:
-            time.sleep(0.2)
+        except Exception as e:
+            # Последний рубеж: воркер должен жить несмотря ни на что.
+            log.error(f"Worker loop error: {e}")
+            time.sleep(1)
 
 
 class APIHandler(BaseHTTPRequestHandler):
@@ -662,8 +682,13 @@ def main_loop(ser: serial.Serial):
                                     log.error("Reconnect failed — exiting for supervisor restart")
                                     sys.exit(1)
 
-            if ser.in_waiting:
-                chunk = ser.read(ser.in_waiting).decode("ascii", errors="replace")
+            # Читаем порт ПОД локом — иначе конкурентный доступ с _call_worker даёт
+            # "device reports readiness to read but returned no data (multiple access on port)".
+            chunk = ""
+            with _serial_lock:
+                if ser.in_waiting:
+                    chunk = ser.read(ser.in_waiting).decode("ascii", errors="replace")
+            if chunk:
                 buffer += chunk
 
                 for line in buffer.split("\n"):
@@ -710,7 +735,9 @@ def main_loop(ser: serial.Serial):
 
             time.sleep(0.1)
 
-        except serial.SerialException as e:
+        except (serial.SerialException, OSError) as e:
+            # Голый OSError (Errno 5 I/O, Errno 6 ENODEV) при отвале USB-модема
+            # тоже должен вести в reconnect, а не убивать главный поток.
             log.error(f"Serial error: {e}")
             notify("modem_error", {"error": str(e)})
             if not reconnect_modem(ser):
