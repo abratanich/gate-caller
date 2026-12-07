@@ -1,6 +1,7 @@
 // Gate Caller 3: the gate opener of 2.x (same options, MQTT entities, HTTP API) plus a voice line for a remote speaker.
 import mqtt from 'mqtt';
 import { timingSafeEqual } from 'node:crypto';
+import { realpathSync, existsSync } from 'node:fs';
 import { Modem } from './modem';
 import { Gate } from './gate';
 import { Line } from './line';
@@ -74,8 +75,14 @@ function notify(event: string, data: Record<string, unknown> = {}) {
 }
 
 // --- modem
-const controlPort = o.control_port ?? '/dev/ttyUSB2';
-const modem = new Modem({ cmdPath: o.modem_port, extraPaths: controlPort && controlPort !== o.modem_port ? [controlPort] : [], baud: o.modem_baud });
+// Ports by real device: the stock config names the AT port by-id (…-if02-port0), which is the same device as /dev/ttyUSB2.
+const real = (p: string) => { try { return realpathSync(p); } catch { return p; } };
+const sibling = (iface: string) => /-if0\d-port0$/.test(o.modem_port) ? o.modem_port.replace(/-if0\d-port0$/, `-if${iface}-port0`) : '';
+const audioPort = o.audio_port || sibling('01') || '/dev/ttyUSB1';
+const controlPort = o.control_port || sibling('02') || '/dev/ttyUSB2';
+const extra = [controlPort].filter((p) => existsSync(p) && real(p) !== real(o.modem_port) && real(p) !== real(audioPort));
+log.info(`ports: AT ${o.modem_port} (${real(o.modem_port)}), audio ${audioPort} (${real(audioPort)}), extra ${extra.join(', ') || 'none'}`);
+const modem = new Modem({ cmdPath: o.modem_port, extraPaths: extra, baud: o.modem_baud });
 const line = new Line();
 const gate = new Gate(modem, { allowed, gateNumber: o.gate_number, ringDurationS: o.gate_ring_duration, postHangupDelayS: o.post_hangup_delay }, line, notify);
 modem.on('urc', (u) => gate.onUrc(u));
@@ -156,7 +163,7 @@ Bun.serve<WsData, never>({
       try { m = JSON.parse(msg); } catch { return; }
       if (m.dial && !s) {
         const c: Client = { json: (x) => ws.send(JSON.stringify(x)), binary: (d) => ws.sendBinary(d), close: () => ws.close() };
-        ws.data.session = new VoiceSession(modem, { audioPath: o.audio_port ?? '/dev/ttyUSB1', baud: o.modem_baud, maxMinutes: o.voice_max_minutes ?? 15, answerTimeoutS: 60 }, line, c, notify);
+        ws.data.session = new VoiceSession(modem, { audioPath: audioPort, baud: o.modem_baud, maxMinutes: o.voice_max_minutes ?? 15, answerTimeoutS: 60 }, line, c, notify);
         await ws.data.session.dial(String(m.dial));
       } else if (m.hangup) await s?.end('client_hangup');
       else if (m.flush) s?.flush();

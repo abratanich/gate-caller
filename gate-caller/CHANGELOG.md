@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.0.1
+
+- Fix: the AT port named by-id (`…-if02-port0`) is the same device as `/dev/ttyUSB2`, and 3.0.0 opened it
+  twice, so the two readers stole each other's modem answers. Ports are now compared by real path;
+  `audio_port`/`control_port` default to the by-id siblings (`-if01`/`-if02`) of `modem_port`.
+
 ## 3.0.0
 
 - Rewritten in TypeScript on Bun (Python removed). Gate behaviour, options,
