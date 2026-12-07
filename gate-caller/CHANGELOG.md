@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.1.1
+
+- Fix: voice auth looked for the core API only at `http://127.0.0.1:8123`; an install that serves
+  HA over its own TLS (443 or 8123) refused every client. The addon now tries the usual local
+  addresses once (plain and TLS, `ha_url` first) and keeps the first that answers.
+
 ## 3.1.0
 
 - Voice auth without a new secret: with `voice_token` empty, `/voice` accepts any valid Home Assistant

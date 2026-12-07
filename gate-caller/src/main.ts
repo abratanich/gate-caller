@@ -130,7 +130,21 @@ type WsData = { session: VoiceSession | null };
 // Voice is opened by voice_token when one is set, otherwise by any valid Home Assistant access token (checked
 // against the local core API): whoever holds one already runs the house, so the line asks no new secret.
 const voiceOn = o.voice_enabled !== false;
-const haUrl = (o.ha_url || 'http://127.0.0.1:8123').replace(/\/$/, '');
+// Where the core API answers differs per install (plain 8123, or TLS on 443/8123 when HA serves its own certificate):
+// the candidates are tried once and the first that answers is kept. Local TLS is not verified (the name is a LAN name).
+const HA_CANDIDATES = [o.ha_url, 'http://127.0.0.1:8123', 'https://127.0.0.1:8123', 'https://127.0.0.1', 'http://homeassistant:8123', 'http://172.30.32.1:8123']
+  .filter((u): u is string => !!u).map((u) => u.replace(/\/$/, ''));
+let haUrl: string | null = null;
+async function findHa(): Promise<string | null> {
+  for (const u of HA_CANDIDATES) {
+    try {
+      const r = await fetch(`${u}/api/`, { signal: AbortSignal.timeout(3000), tls: { rejectUnauthorized: false } } as RequestInit);
+      if (r.status === 401 || r.ok) { log.info(`voice auth: Home Assistant API at ${u}`); return u; }
+    } catch {}
+  }
+  log.warn(`voice auth: no Home Assistant API at ${HA_CANDIDATES.join(', ')}`);
+  return null;
+}
 const okTokens = new Map<string, number>(); // sha256 of a checked HA token -> valid until
 async function voiceAuthorized(token: string): Promise<boolean> {
   if (!token) return false;
@@ -140,10 +154,12 @@ async function voiceAuthorized(token: string): Promise<boolean> {
   }
   const key = new Bun.CryptoHasher('sha256').update(token).digest('hex');
   if ((okTokens.get(key) ?? 0) > Date.now()) return true;
+  haUrl ??= await findHa();
+  if (!haUrl) return false;
   try {
-    const r = await fetch(`${haUrl}/api/`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(5000) });
+    const r = await fetch(`${haUrl}/api/`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(5000), tls: { rejectUnauthorized: false } } as RequestInit);
     if (r.ok) { okTokens.set(key, Date.now() + 10 * 60_000); return true; }
-  } catch (e) { log.warn(`voice auth: HA unreachable at ${haUrl}: ${e}`); }
+  } catch (e) { log.warn(`voice auth: HA unreachable at ${haUrl}: ${e}`); haUrl = null; }
   return false;
 }
 Bun.serve<WsData, never>({
