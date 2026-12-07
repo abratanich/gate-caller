@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.1.3
+
+- The Voice Token help text said an empty token disables the voice line; since 3.1.0 an empty token means
+  any valid Home Assistant access token opens it (Voice Line switches it off).
+
 ## 3.1.2
 
 - Fix: call audio played stretched (slow, low voice): frames went to the modem through the socat pipe,

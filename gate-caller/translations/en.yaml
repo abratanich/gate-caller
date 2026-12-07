@@ -31,7 +31,7 @@ configuration:
     description: Voice port of the modem (PCM 8 kHz). Huawei E1750/E173 - /dev/ttyUSB1
   voice_token:
     name: Voice Token
-    description: Secret a voice client must send to open /voice. Empty disables the voice line.
+    description: Optional. Empty (the usual setting) lets any valid Home Assistant access token open /voice; set it to require this secret instead.
   voice_max_minutes:
     name: Voice Call Limit
     description: Longest voice call in minutes
