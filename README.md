@@ -23,3 +23,13 @@ GSM modem gate opener for Home Assistant.
 
 - GSM modem (Huawei E169/E173/E220 or compatible) connected via USB
 - SIM card with voice calls enabled
+
+## Voice line (3.0+)
+
+Set `voice_token` to let a trusted client (a house robot, a voice assistant) place calls through
+the same modem. The client opens `ws://<ha-host>:<api_port>/voice` with the token, sends
+`{"dial":"<number>"}` and, after the `answered` event, exchanges the call audio as binary
+PCM 8 kHz s16le mono. The gate always wins: a gate request hangs up a voice call first.
+
+Needs a modem with voice enabled (`AT^CVOICE?` answers `^CVOICE:0,...`), e.g. Huawei E1750/E173,
+whose voice port is `/dev/ttyUSB1` and second AT port `/dev/ttyUSB2`.

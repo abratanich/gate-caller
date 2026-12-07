@@ -1,5 +1,22 @@
 # Changelog
 
+## 3.0.0
+
+- Rewritten in TypeScript on Bun (Python removed). Gate behaviour, options,
+  MQTT entities and the HTTP API (`POST /call`, `/health`, `/queue`, `/log`) are unchanged.
+- New: voice line. A client opens `ws://<host>:<api_port>/voice` with the
+  `voice_token` (header `x-voice-token` or `?token=`), sends `{"dial":"<number>"}` and gets
+  `dialing` / `answered` / `ended` events; after `answered` the call audio flows both ways as
+  binary PCM 8 kHz s16le mono. `{"hangup":true}`, `{"flush":true}`, `{"dtmf":"1"}` are accepted.
+  The modem wants exactly one 320-byte frame every 20 ms on its audio port (bursts reset the
+  stick), so the addon paces the frames and fills gaps with silence.
+- The gate always wins the line: an allowed caller (also as a waiting call, `+CCWA`) or a queued
+  `/call` hangs up a voice call first. A stranger waiting behind a voice call is dropped (`AT+CHLD=0`).
+- New options: `control_port` (second AT port, read for `^CONN`/`^CEND`), `audio_port`,
+  `voice_token` (empty disables voice), `voice_max_minutes`. New binary sensor "Voice Call".
+- "Gate Calling" now turns on while the gate number is rung (2.x never set it ON).
+- Architectures: amd64 and aarch64 (Bun has no 32-bit build).
+
 ## 2.2.3
 
 - Add: serial-lock watchdog. If a modem operation silently blocks *inside* the

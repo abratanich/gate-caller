@@ -23,3 +23,15 @@ configuration:
   log_level:
     name: Log Level
     description: Logging verbosity
+  control_port:
+    name: Control Port
+    description: Second AT port of the modem, read for call progress (^CONN/^CEND). Huawei E1750/E173 - /dev/ttyUSB2
+  audio_port:
+    name: Audio Port
+    description: Voice port of the modem (PCM 8 kHz). Huawei E1750/E173 - /dev/ttyUSB1
+  voice_token:
+    name: Voice Token
+    description: Secret a voice client must send to open /voice. Empty disables the voice line.
+  voice_max_minutes:
+    name: Voice Call Limit
+    description: Longest voice call in minutes
