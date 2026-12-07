@@ -54,7 +54,7 @@ export class VoiceSession {
     this.answered = true;
     await this.m.at('AT^DDSETEX=2', 3000);
     if (this.ended) return;
-    try { this.audio = (this.o.factory ?? socatPort)(this.o.audioPath, this.o.baud); }
+    try { this.audio = (this.o.factory ?? socatPort)(this.o.audioPath, this.o.baud, { direct: true }); }
     catch (e) { log.error(`voice: audio port: ${e}`); await this.end('audio_error'); return; }
     this.audio.onData((c) => this.client.binary(c));
     this.audio.exited.then(() => { if (!this.ended) void this.end('audio_lost'); });
@@ -67,11 +67,15 @@ export class VoiceSession {
   private async pace() {
     const silence = new Uint8Array(FRAME);
     const start = performance.now();
-    for (let i = 0; !this.ended && this.audio; i++) {
-      this.audio.write(this.queue.shift() ?? silence);
+    let speech = 0, lag = 0, i = 0;
+    for (; !this.ended && this.audio; i++) {
+      const f = this.queue.shift();
+      if (f) speech++;
+      this.audio.write(f ?? silence);
       const wait = start + (i + 1) * 20 - performance.now();
-      if (wait > 0) await Bun.sleep(wait);
+      if (wait > 0) await Bun.sleep(wait); else lag = Math.max(lag, -wait);
     }
+    log.info(`voice: played ${i} frames (${speech} of speech) in ${((performance.now() - start) / 1000).toFixed(1)} s, worst lag ${Math.round(lag)} ms`);
   }
 
   // Audio from the client, any chunk size: cut to frames and queued.

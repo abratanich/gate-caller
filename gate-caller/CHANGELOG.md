@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.1.2
+
+- Fix: call audio played stretched (slow, low voice): frames went to the modem through the socat pipe,
+  which merged them into bursts. The audio port is now written directly, one 320-byte frame per write
+  (opened without O_CREAT, so a missing device never becomes a file in /dev). socat still reads it.
+- The end of a voice call logs frames played, speech frames, elapsed time and the worst pacing lag.
+
 ## 3.1.1
 
 - Fix: voice auth looked for the core API only at `http://127.0.0.1:8123`; an install that serves

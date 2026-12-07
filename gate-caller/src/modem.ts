@@ -1,6 +1,7 @@
 // The GSM modem over its serial ports. Each port is a socat child (raw, no echo): socat sets the termios the
 // Huawei sticks need and exits when the USB device goes away, which is how a modem reset is noticed.
 import { EventEmitter } from 'node:events';
+import { openSync, writeSync, closeSync, constants } from 'node:fs';
 import { log } from './log';
 
 export interface Port {
@@ -10,17 +11,27 @@ export interface Port {
   exited: Promise<number>;
 }
 
-export type PortFactory = (path: string, baud: number) => Port;
+// direct: writes go straight to the device, one write() per call (the audio port takes exactly one 320-byte frame
+// per write; through the socat pipe frames merged into bursts and the modem played them stretched, 07.12.2026).
+export type PortFactory = (path: string, baud: number, opts?: { direct?: boolean }) => Port;
 
-export const socatPort: PortFactory = (path, baud) => {
+export const socatPort: PortFactory = (path, baud, opts) => {
   const p = Bun.spawn(['socat', '-', `GOPEN:${path},b${baud},raw,echo=0`], { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' });
   const listeners: ((c: Uint8Array) => void)[] = [];
   (async () => { for await (const c of p.stdout) for (const l of listeners) l(c); })().catch(() => {});
   (async () => { const t = await new Response(p.stderr).text(); if (t.trim()) log.debug(`socat ${path}: ${t.trim()}`); })().catch(() => {});
+  // No O_CREAT: a missing device must fail, never become a regular file in /dev (07.12.2026).
+  let fd = -1;
+  if (opts?.direct) fd = openSync(path, constants.O_WRONLY | constants.O_NOCTTY);
   return {
-    write(d) { try { p.stdin.write(d); p.stdin.flush(); } catch (e) { log.warn(`write ${path} failed: ${e}`); } },
+    write(d) {
+      try {
+        if (fd >= 0) writeSync(fd, typeof d === 'string' ? Buffer.from(d, 'latin1') : d);
+        else { p.stdin.write(d); p.stdin.flush(); }
+      } catch (e) { log.warn(`write ${path} failed: ${e}`); }
+    },
     onData(fn) { listeners.push(fn); },
-    close() { try { p.kill(); } catch {} },
+    close() { try { p.kill(); } catch {} if (fd >= 0) { try { closeSync(fd); } catch {} fd = -1; } },
     exited: p.exited,
   };
 };
