@@ -26,8 +26,9 @@ GSM modem gate opener for Home Assistant.
 
 ## Voice line (3.0+)
 
-Set `voice_token` to let a trusted client (a house robot, a voice assistant) place calls through
-the same modem. The client opens `ws://<ha-host>:<api_port>/voice` with the token, sends
+A trusted client (a house robot, a voice assistant) can place calls through the same modem. It opens
+`ws://<ha-host>:<api_port>/voice` with a Home Assistant access token (or `voice_token`, when set) in the
+`x-voice-token` header, sends
 `{"dial":"<number>"}` and, after the `answered` event, exchanges the call audio as binary
 PCM 8 kHz s16le mono. The gate always wins: a gate request hangs up a voice call first.
 

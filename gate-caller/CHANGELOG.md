@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.1.0
+
+- Voice auth without a new secret: with `voice_token` empty, `/voice` accepts any valid Home Assistant
+  access token (header `x-voice-token` or `Authorization: Bearer`), checked against the local core API
+  (`ha_url`, default `http://127.0.0.1:8123`) and cached for 10 minutes. `voice_enabled` (default on)
+  turns the line off. The token is no longer accepted in the URL.
+
 ## 3.0.1
 
 - Fix: the AT port named by-id (`…-if02-port0`) is the same device as `/dev/ttyUSB2`, and 3.0.0 opened it

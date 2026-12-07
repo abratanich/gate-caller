@@ -1,6 +1,6 @@
 name: "Gate Caller"
 description: "GSM modem gate opener (incoming call from an allowed number rings the gate) plus a voice line for a remote speaker"
-version: "3.0.1"
+version: "3.1.0"
 slug: "gate_caller"
 url: "https://github.com/abratanich/gate-caller"
 arch:
@@ -39,6 +39,7 @@ options:
   mqtt_user: ""
   mqtt_pass: ""
   log_level: "INFO"
+  voice_enabled: true
   voice_token: ""
   voice_max_minutes: 15
 schema:
@@ -59,5 +60,7 @@ schema:
   mqtt_user: str
   mqtt_pass: str
   log_level: "list(DEBUG|INFO|WARNING|ERROR)"
+  voice_enabled: bool?
+  ha_url: str?
   voice_token: password?
   voice_max_minutes: int?

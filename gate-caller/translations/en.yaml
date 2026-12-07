@@ -35,3 +35,9 @@ configuration:
   voice_max_minutes:
     name: Voice Call Limit
     description: Longest voice call in minutes
+  voice_enabled:
+    name: Voice Line
+    description: Let an authorized client place voice calls through /voice
+  ha_url:
+    name: Home Assistant URL
+    description: Core API used to check a client's access token when voice_token is empty (default http://127.0.0.1:8123)

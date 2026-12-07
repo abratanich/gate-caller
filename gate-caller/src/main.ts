@@ -13,7 +13,7 @@ interface Options {
   allowed_numbers: { number: string; name: string }[]; gate_number: string;
   gate_ring_duration: number; post_hangup_delay: number; api_port: number;
   mqtt_host: string; mqtt_port: number; mqtt_user: string; mqtt_pass: string; log_level: string;
-  voice_token?: string; voice_max_minutes?: number;
+  voice_token?: string; voice_max_minutes?: number; voice_enabled?: boolean; ha_url?: string;
 }
 
 const o: Options = await Bun.file(process.env.OPTIONS_PATH ?? '/data/options.json').json();
@@ -127,7 +127,25 @@ setInterval(() => {
 
 // --- HTTP API (2.x) and the voice WebSocket
 type WsData = { session: VoiceSession | null };
-const voiceOn = !!o.voice_token;
+// Voice is opened by voice_token when one is set, otherwise by any valid Home Assistant access token (checked
+// against the local core API): whoever holds one already runs the house, so the line asks no new secret.
+const voiceOn = o.voice_enabled !== false;
+const haUrl = (o.ha_url || 'http://127.0.0.1:8123').replace(/\/$/, '');
+const okTokens = new Map<string, number>(); // sha256 of a checked HA token -> valid until
+async function voiceAuthorized(token: string): Promise<boolean> {
+  if (!token) return false;
+  if (o.voice_token) {
+    const a = new TextEncoder().encode(token), b = new TextEncoder().encode(o.voice_token);
+    return a.length === b.length && timingSafeEqual(a, b);
+  }
+  const key = new Bun.CryptoHasher('sha256').update(token).digest('hex');
+  if ((okTokens.get(key) ?? 0) > Date.now()) return true;
+  try {
+    const r = await fetch(`${haUrl}/api/`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(5000) });
+    if (r.ok) { okTokens.set(key, Date.now() + 10 * 60_000); return true; }
+  } catch (e) { log.warn(`voice auth: HA unreachable at ${haUrl}: ${e}`); }
+  return false;
+}
 Bun.serve<WsData, never>({
   hostname: '0.0.0.0',
   port: o.api_port,
@@ -135,10 +153,9 @@ Bun.serve<WsData, never>({
     const url = new URL(req.url);
     const json = (code: number, body: unknown) => Response.json(body, { status: code });
     if (url.pathname === '/voice') {
-      if (!voiceOn) return json(403, { error: 'voice disabled: set voice_token' });
-      const got = req.headers.get('x-voice-token') ?? url.searchParams.get('token') ?? '';
-      const a = new TextEncoder().encode(got), b = new TextEncoder().encode(o.voice_token!);
-      if (a.length !== b.length || !timingSafeEqual(a, b)) return json(401, { error: 'unauthorized' });
+      if (!voiceOn) return json(403, { error: 'voice disabled' });
+      const got = req.headers.get('x-voice-token') ?? (req.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '');
+      if (!(await voiceAuthorized(got))) return json(401, { error: 'unauthorized' });
       return server.upgrade(req, { data: { session: null } }) ? undefined : json(400, { error: 'websocket expected' });
     }
     if (req.method === 'GET' && url.pathname === '/health') return json(200, { status: 'ok', modem: o.modem_port, queue: gate.queue.length, mqtt: !!client?.connected, line: line.owner, voice: voiceOn });
